@@ -281,6 +281,21 @@ Once, for 1.0.0 (D70, D72, D74). The maintainer's personal address, the noreply 
 7. Visibility, all at once: the group `ciburst` first (a project cannot be more visible than its group; other projects in it stay private), then `ciburst/ciburst` with the container and package registries visible to everyone with access, then the demo with public pipelines on.
    Check: without a session, `https://gitlab.com/ciburst/ciburst` opens, its catalog page shows `1.0.0`, `docker pull registry.gitlab.com/ciburst/ciburst/cli:1.0.0` works, and the README's link opens the demo with its pipeline and job logs.
 
+## History rewrite after a release
+
+Rules: D70, D82. Commit addresses: author the maintainer's GitHub noreply address (`<id>+<login>@users.noreply.github.com`, GitHub, Settings, Emails, with "Keep my email addresses private" on), committer and `Signed-off-by` the GitLab noreply address. A working clone sets them with `git config author.email` and `git config committer.email`.
+
+1. Rewrite: in a fresh `git clone --mirror`, `git filter-repo` with the needed `--commit-callback`, `--message-callback` or `--replace-text`; keep `filter-repo/commit-map` in `.local/`.
+   Check: `git log --all --format='%ae%n%ce' | sort | uniq -c` shows only the two addresses; `git diff <old main> main` and `git diff <old tag> <tag>` are empty for every release tag.
+2. Push: force push allowed on `main` (`PATCH /projects/:id/protected_branches/main?allow_force_push=true`), `git push --force-with-lease=main:<old sha> --force-with-lease=refs/tags/<tag>:<old sha> origin main refs/tags/<tag>`, force push disallowed again.
+   Check: `git ls-remote origin` names the rewritten heads.
+3. The tag push starts a tag pipeline that would rebuild and publish the release again: cancel it at once (`POST /projects/:id/pipelines/:pipeline_id/cancel`) before `release:binary`, `image:cli` and `release` start.
+   Check: those three jobs show `canceled` with no start time.
+4. No Repository cleanup: each release keeps the commit it was created from, and the catalog version stays.
+   Check: `GET /projects/:id/releases/<tag>` lists its links; the CI lint API accepts an include of `ciburst@<major>`.
+5. The push mirror follows within a minute (it overwrites divergent refs).
+   Check: GitHub's `main` and tags match GitLab's. Every working clone is cloned anew or reset to `origin/main`.
+
 ## VM runtime and the sweep
 
 Rules: spec sections 6.1, 6.2 and 6.8.
