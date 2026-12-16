@@ -143,7 +143,7 @@ Change a member's lanes or `ignoreJobs`: edit its `ciburst.json`, then `ciburst-
 | 400 `unknown_runners` (`runners`) | a runner tag other than the fleet's VM runner tag | `vm_tag` of the member's component equals the host's `vm.tag`; run `ciburst-join` again |
 | 400 `invalid_lanes` (`errors`) | a lane or `ignoreJobs` entry fails validation or exceeds Scaleway's limits, each error naming its field | fix the member's `ciburst.json`, run `ciburst-join` |
 | 503 `no_fleet` | the dispatcher has no fleet state | run `ciburst-setup` in the host |
-| 500 `error` (`step`) | a step failed: `definitions` (creating or deleting the member's job definitions, for example an image Scaleway refuses) or `record` (writing the member record) | for `definitions` check each lane's `image` (pullable, `linux/amd64`) and sizes; run `ciburst-join` again |
+| 500 `error` (`step`) | a step failed: `definitions` (creating or deleting the member's job definitions, for example an image Scaleway refuses) or `record` (writing the member record) | for `definitions` check each lane's `image` (pullable, `linux/amd64`) and sizes; a renamed or removed lane whose old definition still has a run fails until that run ends; run `ciburst-join` again |
 | 504 `timeout` (`step`) | the step did not finish within 25 s | run `ciburst-join` again; the steps are idempotent |
 
 Leave: `ciburst-leave` in the member posts `/leave` (an expired code still leaves), which deletes the member's job definitions and record, then deletes its webhook and runners and prints `left fleet <name>`. `/leave` fails with the same `500 error` or `504 timeout` and `step`.
