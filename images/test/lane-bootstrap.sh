@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs crates/core/src/lane-bootstrap.sh as a lane run does (D45): base64 encoded in the
-# environment key SCRIPT_KEY and started by COMMAND, both from crates/core/src/lane.rs, in Docker
+# environment key SCRIPT_KEY and started by STARTUP_COMMAND, both from crates/core/src/lane.rs, in Docker
 # with every capability dropped. The runner URL and its sha256 come from
 # crates/core/src/cloud_init.rs. Images are pulled before a case starts, so the seconds are the
 # bootstrap's own. Prints one line per case; exits 1 when a case ends otherwise than expected.
@@ -30,17 +30,38 @@ rust_const() {
   printf '%s\n' "${text//"$bs$bs"/"$bs"}"
 }
 
+# The string literals of `pub const <name>: [&str; N] = [...];` in <file>, one per line.
+rust_const_list() {
+  local name="$1" file="$2" text bs="\\" q='"'
+  text="$(awk -v name="$name" '
+    $0 ~ "^pub const " name ": \\[&str; [0-9]+\\]" { found = 1 }
+    found { text = text $0; if ($0 ~ /;[ \t]*$/) { print text; exit } }
+  ' "$file")"
+  text="${text#*= [}"
+  local item='^[^"]*"(([^"\\]|\\.)*)"(.*)$' value found=0
+  while [[ "$text" =~ $item ]]; do
+    value="${BASH_REMATCH[1]}"
+    text="${BASH_REMATCH[3]}"
+    value="${value//"$bs$q"/"$q"}"
+    printf '%s\n' "${value//"$bs$bs"/"$bs"}"
+    found=1
+  done
+  if [ "$found" = 0 ]; then
+    echo "cannot read $name from $file" >&2
+    return 1
+  fi
+}
+
 runner_url="$(rust_const RUNNER_URL "$src/cloud_init.rs")"
 runner_sha="$(rust_const RUNNER_SHA256 "$src/cloud_init.rs")"
-command="$(rust_const COMMAND "$src/lane.rs")"
+mapfile -t command_parts < <(rust_const_list STARTUP_COMMAND "$src/lane.rs")
 script_key="$(rust_const SCRIPT_KEY "$src/lane.rs")"
 if [[ ! "$runner_url" =~ ^https:// ]] || [[ ! "$runner_sha" =~ ^[0-9a-f]{64}$ ]] \
-  || [[ ! "$script_key" =~ ^[A-Z][A-Z0-9_]*$ ]] || [ -z "$command" ]; then
-  echo "unexpected pin or lane constants: '$runner_url' '$runner_sha' '$script_key' '$command'" >&2
+  || [[ ! "$script_key" =~ ^[A-Z][A-Z0-9_]*$ ]] || [ "${#command_parts[@]}" -lt 2 ]; then
+  echo "unexpected pin or lane constants: '$runner_url' '$runner_sha' '$script_key' '${command_parts[*]}'" >&2
   exit 1
 fi
-# Scaleway splits the command at spaces; the first part replaces the image's entrypoint.
-read -r -a command_parts <<< "$command"
+# Scaleway passes each element as one argument; the first replaces the image's entrypoint (D83).
 lane="$(base64 < "$src/lane-bootstrap.sh" | tr -d '\n')"
 
 token="glrt-lane-test-token"
