@@ -72,7 +72,7 @@ A lane is a one-job runtime that runs the lane's image (D45, `runtime` `jobs` on
 |---|---|
 | name | `<name>-<project id>-<lane tag>` |
 | image | the lane's `image` |
-| command | `ciburst_core::lane::COMMAND`: `/bin/sh -c` with one argument without spaces (Scaleway splits a command at spaces and ignores quotes), which decodes `CIBURST_LANE` with `base64 -d` and evaluates it |
+| startup command | `ciburst_core::lane::STARTUP_COMMAND`: `/bin/sh`, `-c` and a script that decodes `CIBURST_LANE` with `base64 -d` and evaluates it; `args` and the deprecated `command` empty (spec D83) |
 | environment | `CIBURST_LANE` (base64 of `ciburst_core::lane::BOOTSTRAP`, the script `lane-bootstrap.sh`), `CIBURST_RUNNER_URL` (the runner object's public URL), `CIBURST_RUNNER_SHA256` (`cloud_init::RUNNER_SHA256`), `CIBURST_RUNNER` (the lane key), `CIBURST_PROJECT` (the lane's project), `CI_SERVER_URL`, `RUNNER_WAIT_TIMEOUT` (`waitTimeoutS`) and, with the S3 cache, `CACHE_TYPE`, `CACHE_S3_SERVER_ADDRESS`, `CACHE_S3_BUCKET_NAME`, `CACHE_S3_BUCKET_LOCATION`, `CACHE_SHARED` |
 
 `plan` and `sync_lanes` update a definition when any of these changes. `StartRequest.env` of a lane holds `RUNNER_TOKEN` (the lane's runner in its own project) and, with the S3 cache, `CACHE_S3_ACCESS_KEY` and `CACHE_S3_SECRET_KEY`, never `CIBURST_VM_SECRET`; the run also gets the labels as `CIBURST_PROJECT`, `CIBURST_PIPELINE`, `CIBURST_JOB` and `CIBURST_STAGE`.

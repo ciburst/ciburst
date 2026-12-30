@@ -12,8 +12,8 @@ name = "ciburst"
 path = "src/main.rs"
 
 [dependencies]
-ciburst-core = { path = "../core", version = "1.0.0", features = ["pipeline"] }
-ciburst-scaleway = { path = "../scaleway", version = "1.0.0" }
+ciburst-core = { path = "../core", version = "1.0.1", features = ["pipeline"] }
+ciburst-scaleway = { path = "../scaleway", version = "1.0.1" }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,5 +21,5 @@ tokio.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
-ciburst-core = { path = "../core", version = "1.0.0", features = ["pipeline", "testing"] }
+ciburst-core = { path = "../core", version = "1.0.1", features = ["pipeline", "testing"] }
 tempfile.workspace = true

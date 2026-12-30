@@ -375,7 +375,7 @@ async fn start_passes_env_and_labels_and_list_reads_them_back() {
     );
     backend.jobs.set_run_state(&run_id, "succeeded");
     assert_eq!(provider.list(None).await.unwrap()[0].state, RunState::Done);
-    backend.jobs.set_run_state(&run_id, "internal_error");
+    backend.jobs.set_run_state(&run_id, "interrupted");
     assert_eq!(
         provider.list(None).await.unwrap()[0].state,
         RunState::Failed
@@ -486,7 +486,7 @@ async fn start_refuses_without_token_or_definition() {
 #[tokio::test]
 async fn job_start_failures_are_retryable_where_a_repeat_may_pass() {
     let (backend, provider, _) = provisioned(Log::silent()).await;
-    let definitions = "/serverless-jobs/v1alpha1/regions/fr-par/job-definitions".to_string();
+    let definitions = "/serverless-jobs/v1alpha2/regions/fr-par/job-definitions".to_string();
     let start = format!("{definitions}/*/start");
     for (method, path, failure, retryable) in [
         ("POST", &start, Failure::Status(429), true),
@@ -614,13 +614,28 @@ async fn logs_name_resources_and_never_a_secret() {
     }
 }
 
+/// D83: Scaleway refuses the retired Jobs API `v1alpha1` with 403 since 2026-12-29.
+#[tokio::test]
+async fn the_jobs_fake_refuses_v1alpha1() {
+    let backend = Arc::new(ScalewayFake::new());
+    let error = backend
+        .client()
+        .get(
+            "/serverless-jobs/v1alpha1/regions/fr-par/job-definitions",
+            &[],
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("403"), "{error}");
+}
+
 #[tokio::test]
 async fn fakes_reject_unauthenticated_requests() {
     let fake = ScalewayFake::new();
     for url in [
         "https://api.scaleway.com/account/v3/projects",
         "https://api.scaleway.com/iam/v1alpha1/applications",
-        "https://api.scaleway.com/serverless-jobs/v1alpha1/regions/fr-par/job-runs",
+        "https://api.scaleway.com/serverless-jobs/v1alpha2/regions/fr-par/job-runs",
         "https://api.scaleway.com/instance/v1/zones/fr-par-1/servers",
     ] {
         let response = fake.send(Request::new("GET", url)).await.unwrap();

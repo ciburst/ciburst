@@ -96,7 +96,7 @@ impl ScalewayClient {
     }
 
     /// Sends a JSON request to `<endpoint><path>`; `path` starts with a slash and names the API
-    /// and version, for example `/serverless-jobs/v1alpha1/regions/fr-par/job-definitions`.
+    /// and version, for example `/serverless-jobs/v1alpha2/regions/fr-par/job-definitions`.
     pub async fn call(
         &self,
         method: &str,

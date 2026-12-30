@@ -1,4 +1,4 @@
-//! Serverless Jobs `serverless-jobs/v1alpha1`: one job definition per lane of a project, runs,
+//! Serverless Jobs `serverless-jobs/v1alpha2` (D83): one job definition per lane of a project, runs,
 //! start and stop. A definition `<name>-<project id>-<tag>` is a lane (D45, D60, spec 7.1):
 //! the lane's image runs `lane-bootstrap.sh`, which its environment carries, and fetches the
 //! runner from the cache bucket.
@@ -25,7 +25,7 @@ pub const LABEL_ENV: [(&str, &str); 4] = [
 ];
 
 pub fn base(client: &ScalewayClient) -> String {
-    format!("/serverless-jobs/v1alpha1/regions/{}", client.region())
+    format!("/serverless-jobs/v1alpha2/regions/{}", client.region())
 }
 
 pub async fn list_definitions(client: &ScalewayClient, project_id: &str) -> Result<Vec<Value>> {
@@ -91,7 +91,8 @@ pub fn definition_env(
 }
 
 /// The full definition body for create and update: the lane's image with
-/// [`lane::COMMAND`], which runs the bootstrap of its environment.
+/// [`lane::STARTUP_COMMAND`], which runs the bootstrap of its environment. The deprecated
+/// `command` stays empty: an update clears the one an earlier version set (D83).
 pub fn desired_definition(
     config: &Config,
     pool: &Pool,
@@ -105,7 +106,9 @@ pub fn desired_definition(
         "memory_limit": pool.memory_mib,
         "local_storage_capacity": pool.storage_mib,
         "image_uri": pool.image,
-        "command": lane::COMMAND,
+        "command": "",
+        "startup_command": lane::STARTUP_COMMAND,
+        "args": [],
         "project_id": project_id,
         "environment_variables": definition_env(config, pool, region, project_id, runner_sha256),
         "description": format!("ciburst lane {}", pool.tag),
@@ -129,10 +132,13 @@ pub fn differences(desired: &Value, actual: &Value) -> Vec<&'static str> {
         "local_storage_capacity",
         "image_uri",
         "command",
+        "startup_command",
+        "args",
         "environment_variables",
     ] {
         let actual_value = match (field, &actual[field]) {
             ("command", Value::Null) => json!(""),
+            ("startup_command" | "args", Value::Null) => json!([]),
             ("environment_variables", Value::Null) => json!({}),
             (_, value) => value.clone(),
         };
@@ -248,12 +254,13 @@ pub async fn stop(client: &ScalewayClient, run_id: &str) -> Result<()> {
         .map(drop)
 }
 
-/// Rule 5: `queued` stays queued, `scheduled` and `running` run, `succeeded` is done; `failed`,
-/// `canceled`, `internal_error` and anything unknown are failed, so they never hold capacity.
+/// Rule 5: `initialized`, `validated` and `queued` stay queued, `running`, `retrying` and
+/// `interrupting` run, `succeeded` is done; `failed`, `interrupted` and anything unknown are
+/// failed, so they never hold capacity.
 pub fn run_state(state: &str) -> RunState {
     match state {
-        "queued" => RunState::Queued,
-        "scheduled" | "running" => RunState::Running,
+        "initialized" | "validated" | "queued" => RunState::Queued,
+        "running" | "retrying" | "interrupting" => RunState::Running,
         "succeeded" => RunState::Done,
         _ => RunState::Failed,
     }
@@ -485,13 +492,15 @@ mod tests {
     #[test]
     fn maps_every_documented_state() {
         for (state, expected, live) in [
+            ("initialized", RunState::Queued, true),
+            ("validated", RunState::Queued, true),
             ("queued", RunState::Queued, true),
-            ("scheduled", RunState::Running, true),
             ("running", RunState::Running, true),
+            ("retrying", RunState::Running, true),
+            ("interrupting", RunState::Running, true),
             ("succeeded", RunState::Done, false),
             ("failed", RunState::Failed, false),
-            ("canceled", RunState::Failed, false),
-            ("internal_error", RunState::Failed, false),
+            ("interrupted", RunState::Failed, false),
             ("unknown_state", RunState::Failed, false),
         ] {
             assert_eq!(run_state(state), expected, "{state}");
@@ -537,7 +546,9 @@ mod tests {
         assert_eq!(body["local_storage_capacity"], 10240);
         assert_eq!(body["job_timeout"], "3600s");
         assert_eq!(body["image_uri"], "example.invalid/node:24");
-        assert_eq!(body["command"], lane::COMMAND);
+        assert_eq!(body["command"], "");
+        assert_eq!(body["startup_command"], json!(lane::STARTUP_COMMAND));
+        assert_eq!(body["args"], json!([]));
         let env = &body["environment_variables"];
         let script = env["CIBURST_LANE"].as_str().unwrap();
         let decoded = crate::testing::s3_api::base64_decode(script).unwrap();
@@ -569,12 +580,12 @@ mod tests {
     }
 
     #[test]
-    fn a_definition_without_the_lane_drifts_in_command_and_environment() {
+    fn a_definition_without_the_lane_drifts_in_startup_command_and_environment() {
         let config = contract_config();
         let pool = &config.lanes[0].pool(7);
         let body = desired_definition(&config, pool, "fr-par", "p-1", SHA);
         let mut before = body.clone();
-        before["command"] = Value::Null;
+        before["startup_command"] = Value::Null;
         for key in [
             "CIBURST_LANE",
             "CIBURST_RUNNER_URL",
@@ -587,7 +598,7 @@ mod tests {
         }
         assert_eq!(
             differences(&body, &before),
-            ["command", "environment_variables"]
+            ["startup_command", "environment_variables"]
         );
         for (key, value) in [
             ("CIBURST_LANE", "IyEvYmluL3NoCg=="),
@@ -602,6 +613,11 @@ mod tests {
                 "{key}"
             );
         }
+        let mut legacy = body.clone();
+        legacy["command"] = json!("/bin/sh -c eval${IFS}x");
+        legacy["startup_command"] = json!([]);
+        legacy["args"] = Value::Null;
+        assert_eq!(differences(&body, &legacy), ["command", "startup_command"]);
         let newer = desired_definition(&config, pool, "fr-par", "p-1", &"e".repeat(64));
         assert_eq!(differences(&newer, &body), ["environment_variables"]);
         let mut image = body.clone();

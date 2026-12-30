@@ -73,6 +73,7 @@ Each row states the current state. The date is that of the decision.
 | D80 | 2026-11-07 | The animation plays for every reader, on the site and in the README, whatever the reader's setting for less motion (owner: "can we autoplay the svg?", then "make both always play"). On the site its button pauses it; the README's image has no control. Each element keeps its state at `stillS` in its own style, for viewers that run no CSS animation. |
 | D81 | 2026-11-07 | Scale to zero is named where it fits, not as the headline (owner: "we need to bring scale to zero into this", then "dont go that hard but add the wording where it fits best"): the README's lede ends "Between pipelines it scales to zero: nothing runs", and the chapter Nothing runs between pipelines opens with every part that scales to zero: the dispatcher, a Scaleway Function with no minimum scale, the lanes and the VMs. |
 | D82 | 2026-12-14 | GitHub credits the maintainer's commits (owner: "add the project to my github dashboard"): the history is rewritten a second time. Author addresses become the maintainer's GitHub noreply address, which GitHub links to the account; committer and `Signed-off-by` keep the GitLab noreply address. Commit trailers that credit tools are removed. Trees, names and dates stay. The tag `1.0.0` moves to its rewritten commit with the same tree; its release and catalog version stay, and GitLab's repository cleanup is skipped, so the release keeps the commit it was created from. |
+| D83 | 2026-12-30 | Lanes use the Serverless Jobs API `v1alpha2` (owner: "do the migration"). Scaleway answers every `v1alpha1` call with 403 `Access denied` since 2026-12-29, so no lane started. A definition names the lane in `startup_command`, a list Scaleway passes as separate arguments, so the bootstrap command needs no `${IFS}` in place of spaces; `args` is empty. The deprecated `command` is sent empty: an update keeps a field it leaves out, so an update of a definition made through `v1alpha1` clears the old `command`. Run states `initialized`, `validated` and `queued` are queued, `running`, `retrying` and `interrupting` live, `succeeded` done, `failed`, `interrupted` and anything unknown failed. |
 
 ### 0.2 Dropped
 
@@ -378,7 +379,7 @@ The cron `<name>-sweep` posts `{"ciburst_sweep": "<sweep token>"}` every 30 minu
 
 Per lane `<tag>` of project P in the fleet `<name>`:
 
-- The job definition `<name>-<P>-<tag>` (step `definition:<P>-<tag>`): `cpu_limit` (`vcpu` times 1000), `memory_limit`, `local_storage_capacity`, `image_uri` (the lane's `image`), `command` (`ciburst_core::lane::COMMAND`), `job_timeout`, description `ciburst lane <P>-<tag>`, and the environment `CIBURST_RUNNER` (the lane key `<P>-<tag>`), `CIBURST_PROJECT` (P), `CI_SERVER_URL`, `RUNNER_WAIT_TIMEOUT` (`waitTimeoutS`), `CIBURST_LANE` (base64 of the bootstrap), `CIBURST_RUNNER_URL`, `CIBURST_RUNNER_SHA256` and the cache location (`CACHE_TYPE`, `CACHE_S3_SERVER_ADDRESS`, `CACHE_S3_BUCKET_NAME`, `CACHE_S3_BUCKET_LOCATION`, `CACHE_SHARED`). A changed field updates the definition.
+- The job definition `<name>-<P>-<tag>` (step `definition:<P>-<tag>`): `cpu_limit` (`vcpu` times 1000), `memory_limit`, `local_storage_capacity`, `image_uri` (the lane's `image`), `startup_command` (`ciburst_core::lane::STARTUP_COMMAND`), `args` and `command` empty (D83), `job_timeout`, description `ciburst lane <P>-<tag>`, and the environment `CIBURST_RUNNER` (the lane key `<P>-<tag>`), `CIBURST_PROJECT` (P), `CI_SERVER_URL`, `RUNNER_WAIT_TIMEOUT` (`waitTimeoutS`), `CIBURST_LANE` (base64 of the bootstrap), `CIBURST_RUNNER_URL`, `CIBURST_RUNNER_SHA256` and the cache location (`CACHE_TYPE`, `CACHE_S3_SERVER_ADDRESS`, `CACHE_S3_BUCKET_NAME`, `CACHE_S3_BUCKET_LOCATION`, `CACHE_SHARED`). A changed field updates the definition.
 - One GitLab runner in P only, with the lane's tag and `run_untagged false`.
 
 Host lanes: `ciburst-setup` (`apply`) creates, updates and deletes the host's definitions and the runners `<name>-<tag>` with the owner key; the runner ids and tokens are outputs `CIBURST_RUNNER_ID_<TAG>` and `CIBURST_RUNNER_TOKEN_<TAG>`. `apply` also disables a host lane runner that an earlier deployment enabled in another project, sets the VM runner's tags to its own tag only, deletes a runner `<name>-<vm tag>-spill` of an earlier deployment, and deletes definitions `<name>-<tag>` of earlier deployments, whose names lack a project id.
@@ -389,7 +390,7 @@ Live runs and `maxRuns` count per definition, so per project and lane. ciburst s
 
 ### 7.2 Lane runs
 
-A pending lane job counts the live runs of its definition (`queued`, `scheduled`, `running`); below `maxRuns` it starts one run (`started` with `runId`), else it answers `at_capacity`. The answer's `runner` is the lane's tag, its `kind` `lane`. Lanes never use the burst ledger or the queue.
+A pending lane job counts the live runs of its definition (`initialized`, `validated`, `queued`, `running`, `retrying`, `interrupting`; D83); below `maxRuns` it starts one run (`started` with `runId`), else it answers `at_capacity`. The answer's `runner` is the lane's tag, its `kind` `lane`. Lanes never use the burst ledger or the queue.
 
 The run starts with the overrides `RUNNER_TOKEN` (the lane's runner: the host's from the function's secrets, a member's from its record), `CACHE_S3_ACCESS_KEY`, `CACHE_S3_SECRET_KEY` and the labels as `CIBURST_PROJECT`, `CIBURST_PIPELINE`, `CIBURST_JOB`, `CIBURST_STAGE`; never `CIBURST_VM_SECRET`. It takes jobs with the lane's tag until `waitTimeoutS` idle seconds pass, which are billed.
 
@@ -397,7 +398,7 @@ The shell executor runs the job in the lane's image and ignores `image:`. `cibur
 
 ### 7.3 Bootstrap
 
-The definition's `command` is `/bin/sh -c` with one argument without spaces, because Scaleway splits a job command at spaces and ignores quotes; the argument decodes `CIBURST_LANE` with `base64 -d` and evaluates it. That is `crates/core/src/lane-bootstrap.sh`, which:
+The definition's `startup_command` is `/bin/sh`, `-c` and a script that decodes `CIBURST_LANE` with `base64 -d` and evaluates it (D83). That is `crates/core/src/lane-bootstrap.sh`, which:
 
 1. requires `CI_SERVER_URL`, `RUNNER_TOKEN`, `CIBURST_RUNNER_URL`, `CIBURST_RUNNER_SHA256`, and with `CACHE_TYPE=s3` the cache location and key;
 2. installs what the image lacks of `git`, `curl` (`wget` also serves) and CA certificates: `apk` on Alpine; `apt-get` on Debian and Ubuntu, as root with `APT::Sandbox::User=root` and its lists and archives under `/tmp/ciburst-apt`, because the sandbox drops root's capabilities; RPM-based images (RPM cannot install in the sandbox) and non-root users get no install and fail when a tool is missing;
@@ -489,7 +490,7 @@ Provider `scaleway` (also accepted as `scaleway-jobs`), region from the config:
 
 ### 9.2 Runtime calls of lanes
 
-Start: `POST job-definitions/<id>/start` with the overrides of section 7.2. List: `job-runs` of the definition; `queued`, `scheduled` and `running` are live, `succeeded` done, everything else failed. Stop: `POST job-runs/<id>/stop`.
+Start: `POST job-definitions/<id>/start` with the overrides of section 7.2. List: `job-runs` of the definition; the states of D83 decide live, done and failed. The API is `serverless-jobs/v1alpha2`. Stop: `POST job-runs/<id>/stop`.
 
 ### 9.3 Preflight
 
@@ -714,7 +715,7 @@ Risks:
 | GitLab delivers job status events late | D56 starts nothing for jobs of closed pipelines; `ciburst-setup` replays jobs pending longer than 60 s |
 | No Instance quota for the VM runner's types in its zone | preflight stops `apply` and names zones with quota; `provider.region` |
 | Scaleway retires the runtime `rust196` | bump `rust-toolchain.toml` and the host runtime, `ciburst apply` |
-| The `v1alpha1` Jobs API changes | client isolated in `crates/scaleway`, fakes pin the shapes |
+| The Jobs API version changes (`v1alpha1` refused since 2026-12-29, D83) | client isolated in `crates/scaleway`, fakes pin the shapes and refuse the retired version |
 | Routing and tags disagree, or a lane job needs Docker or names another image | `ciburst check` and the `ciburst-check` job; `check --suggest` prints lanes that pass |
 | A lane image lacks `git` or `curl` and cannot install them (RPM-based, non-root) | the run fails with `ciburst-lane:` naming the gap; the lane takes an image that contains them |
 | Free tiers or prices change | prices in the runbook; the consumption page |

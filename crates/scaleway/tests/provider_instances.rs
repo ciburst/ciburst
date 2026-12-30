@@ -861,7 +861,7 @@ async fn lanes_run_on_serverless_jobs_beside_the_vm_runner() {
         .collect();
     assert_eq!(all, BTreeSet::from([job.clone(), vm.clone()]));
     provider.stop(&job).await.unwrap();
-    assert_eq!(backend.jobs.runs()[0]["state"], "canceled");
+    assert_eq!(backend.jobs.runs()[0]["state"], "interrupted");
     assert!(backend.instance.server(&vm).is_some());
 }
 

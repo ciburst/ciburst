@@ -109,7 +109,7 @@ async fn a_changed_image_size_or_environment_updates_in_place() {
     let (backend, provider) = provisioned().await;
     let ids = provider.sync_lanes(8, &[node(8)]).await.unwrap();
     let id = ids["node"].clone();
-    let path = format!("/serverless-jobs/v1alpha1/regions/fr-par/job-definitions/{id}");
+    let path = format!("/serverless-jobs/v1alpha2/regions/fr-par/job-definitions/{id}");
 
     for (change, field, expected) in [
         (
@@ -183,7 +183,7 @@ async fn a_definition_with_the_old_pool_variable_is_updated() {
     assert_eq!(
         writes_since(&backend, calls),
         [format!(
-            "PATCH /serverless-jobs/v1alpha1/regions/fr-par/job-definitions/{id}"
+            "PATCH /serverless-jobs/v1alpha2/regions/fr-par/job-definitions/{id}"
         )]
     );
     let member = definition(&backend, "contract-8-node");

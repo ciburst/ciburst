@@ -241,7 +241,8 @@ async fn lane_definitions_run_the_bootstrap_with_the_runner_of_the_bucket() {
     assert_eq!(definitions.len(), 2);
     for definition in &definitions {
         assert_eq!(definition["image_uri"], "example.invalid/node:24");
-        assert_eq!(definition["command"], lane::COMMAND);
+        assert_eq!(definition["command"], "");
+        assert_eq!(definition["startup_command"], json!(lane::STARTUP_COMMAND));
         let env = &definition["environment_variables"];
         let script = base64_decode(env["CIBURST_LANE"].as_str().unwrap()).unwrap();
         assert_eq!(String::from_utf8(script).unwrap(), lane::BOOTSTRAP);
@@ -281,8 +282,8 @@ async fn definitions_of_existing_deployments_plan_an_update() {
         let id = definition["id"].as_str().unwrap();
         client
             .patch(
-                &format!("/serverless-jobs/v1alpha1/regions/{FAKE_REGION}/job-definitions/{id}"),
-                &json!({ "command": "", "environment_variables": env }),
+                &format!("/serverless-jobs/v1alpha2/regions/{FAKE_REGION}/job-definitions/{id}"),
+                &json!({ "startup_command": [], "environment_variables": env }),
             )
             .await
             .unwrap();
@@ -292,7 +293,10 @@ async fn definitions_of_existing_deployments_plan_an_update() {
         let step = step(&steps, id);
         assert_eq!(
             (step.action, step.detail.as_deref()),
-            (Action::Update, Some("command, environment_variables")),
+            (
+                Action::Update,
+                Some("startup_command, environment_variables")
+            ),
             "{id}: a definition of M5"
         );
     }
@@ -305,7 +309,44 @@ async fn definitions_of_existing_deployments_plan_an_update() {
     provider.apply(&steps).await.unwrap();
     assert!(provider.plan(&[]).await.unwrap().iter().all(Step::is_noop));
     for definition in backend.jobs.definitions() {
-        assert_eq!(definition["command"], lane::COMMAND);
+        assert_eq!(definition["startup_command"], json!(lane::STARTUP_COMMAND));
+    }
+}
+
+/// D83: a definition made through `v1alpha1` holds the lane in the deprecated `command` and
+/// no `startup_command`; the update sets `startup_command` and clears `command`, which the
+/// API keeps unless the patch names it.
+#[tokio::test]
+async fn a_v1alpha1_definition_moves_to_the_startup_command() {
+    let (backend, provider, _) = provisioned(lanes()).await;
+    let old = "/bin/sh -c eval${IFS}\"$(echo${IFS}$CIBURST_LANE|base64${IFS}-d)\"";
+    for definition in backend.jobs.definitions() {
+        let id = definition["id"].as_str().unwrap();
+        backend.jobs.set_command(id, old);
+        backend
+            .client()
+            .patch(
+                &format!("/serverless-jobs/v1alpha2/regions/{FAKE_REGION}/job-definitions/{id}"),
+                &json!({ "startup_command": [] }),
+            )
+            .await
+            .unwrap();
+    }
+    let steps = provider.plan(&[]).await.unwrap();
+    for id in ["definition:7-ci", "definition:7-build"] {
+        let step = step(&steps, id);
+        assert_eq!(
+            (step.action, step.detail.as_deref()),
+            (Action::Update, Some("command, startup_command")),
+            "{id}"
+        );
+    }
+    provider.apply(&steps).await.unwrap();
+    assert!(provider.plan(&[]).await.unwrap().iter().all(Step::is_noop));
+    for definition in backend.jobs.definitions() {
+        assert_eq!(definition["command"], "");
+        assert_eq!(definition["startup_command"], json!(lane::STARTUP_COMMAND));
+        assert_eq!(definition["args"], json!([]));
     }
 }
 

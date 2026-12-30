@@ -1,9 +1,11 @@
-//! Fake of the Serverless Jobs API (`/serverless-jobs/v1alpha1/regions/<region>`): job
-//! definitions, start with environment overrides, job runs and stop. Shapes from scaleway-sdk-go
-//! `api/jobs/v1alpha1`: `job_definitions`, `job_runs`, `total_count`; start answers
-//! `{ "job_runs": [...] }`; run states `queued`, `scheduled`, `running`, `succeeded`, `failed`,
-//! `canceled`, `internal_error`. [`FakeJobs::fail_next`] fails the next call of a method on a
-//! path once (spec 6.6).
+//! Fake of the Serverless Jobs API (`/serverless-jobs/v1alpha2/regions/<region>`): job
+//! definitions, start with environment overrides, job runs and stop. Shapes from the v1alpha2
+//! OpenAPI schema: `job_definitions`, `job_runs`, `total_count`; start answers
+//! `{ "job_runs": [...] }`; a run starts `initialized`; run states `initialized`, `validated`,
+//! `queued`, `running`, `retrying`, `interrupting`, `succeeded`, `failed`, `interrupted`. Live
+//! rules (D83): `v1alpha1` answers 403 `Access denied` since 2026-12-29; an update keeps every
+//! field it leaves out, so a new `startup_command` leaves an old `command` in place.
+//! [`FakeJobs::fail_next`] fails the next call of a method on a path once (spec 6.6).
 
 use std::sync::Mutex;
 
@@ -17,7 +19,14 @@ use super::scaleway_fake::{
     failure_status, fake_time, fake_uuid, paginate, reply, unauthorized,
 };
 
-const LIVE: [&str; 3] = ["queued", "scheduled", "running"];
+const LIVE: [&str; 6] = [
+    "initialized",
+    "validated",
+    "queued",
+    "running",
+    "retrying",
+    "interrupting",
+];
 
 struct Inner {
     definitions: Vec<Value>,
@@ -85,7 +94,8 @@ impl FakeJobs {
             "id": id, "name": name, "project_id": project_id,
             "region": super::scaleway_fake::FAKE_REGION,
             "cpu_limit": 1000, "memory_limit": 2048, "local_storage_capacity": 1024,
-            "image_uri": "example.invalid/x", "command": "", "description": "",
+            "image_uri": "example.invalid/x", "command": "", "startup_command": [], "args": [],
+            "description": "",
             "environment_variables": {}, "job_timeout": null, "cron_schedule": null,
             "created_at": fake_time(n), "updated_at": fake_time(n),
         }));
@@ -101,6 +111,17 @@ impl FakeJobs {
             .find(|d| d["id"] == id)
             .unwrap_or_else(|| panic!("definition {id}"));
         definition["environment_variables"] = environment;
+    }
+
+    /// Sets the deprecated `command` of the definition `id`, as `v1alpha1` versions did.
+    pub fn set_command(&self, id: &str, command: &str) {
+        let mut inner = self.inner.lock().expect("fake jobs");
+        let definition = inner
+            .definitions
+            .iter_mut()
+            .find(|d| d["id"] == id)
+            .unwrap_or_else(|| panic!("definition {id}"));
+        definition["command"] = json!(command);
     }
 
     /// Caps `page_size` so that tests can force several pages.
@@ -121,6 +142,14 @@ fn string_map(value: &Value) -> Option<Map<String, Value>> {
         Value::Null => Some(Map::new()),
         Value::Object(map) if map.values().all(Value::is_string) => Some(map.clone()),
         _ => None,
+    }
+}
+
+fn string_list(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Array(items) => items.iter().all(Value::is_string),
+        _ => false,
     }
 }
 
@@ -179,6 +208,11 @@ fn write_fields(
     {
         return Err("local_storage_capacity integer".into());
     }
+    for field in ["startup_command", "args"] {
+        if !string_list(&body[field]) {
+            return Err(format!("{field} list of strings"));
+        }
+    }
     if !valid_duration(&body["job_timeout"]) {
         return Err("job_timeout duration".into());
     }
@@ -192,6 +226,8 @@ fn write_fields(
         "local_storage_capacity",
         "image_uri",
         "command",
+        "startup_command",
+        "args",
         "description",
         "job_timeout",
     ] {
@@ -229,7 +265,10 @@ impl FakeJobs {
         let body = body_json(&request);
         let segments = url.segments();
         let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
-        let ["serverless-jobs", "v1alpha1", "regions", region, rest @ ..] = segments.as_slice()
+        if segments.get(1) == Some(&"v1alpha1") {
+            return Ok(reply(403, json!({ "message": "Access denied\r\n" })));
+        }
+        let ["serverless-jobs", "v1alpha2", "regions", region, rest @ ..] = segments.as_slice()
         else {
             return Ok(api_error(404, "not_found", "no route"));
         };
@@ -265,6 +304,8 @@ impl FakeJobs {
                     "created_at": fake_time(n),
                     "updated_at": fake_time(n),
                     "command": "",
+                    "startup_command": [],
+                    "args": [],
                     "description": "",
                     "local_storage_capacity": 1024,
                     "job_timeout": null,
@@ -325,7 +366,8 @@ impl FakeJobs {
                     let run = json!({
                         "id": fake_uuid(6, n),
                         "job_definition_id": definition["id"].clone(),
-                        "state": "queued",
+                        "state": "initialized",
+                        "reason": null,
                         "created_at": fake_time(n),
                         "updated_at": fake_time(n),
                         "started_at": null,
@@ -337,6 +379,8 @@ impl FakeJobs {
                         "memory_limit": definition["memory_limit"].clone(),
                         "local_storage_capacity": definition["local_storage_capacity"].clone(),
                         "command": definition["command"].clone(),
+                        "startup_command": definition["startup_command"].clone(),
+                        "args": definition["args"].clone(),
                         "environment_variables": Value::Object(env.clone()),
                         "region": region,
                         "project_id": definition["project_id"].clone(),
@@ -375,7 +419,8 @@ impl FakeJobs {
                     return Ok(api_error(404, "not_found", "job run not found"));
                 };
                 if LIVE.contains(&run["state"].as_str().unwrap_or_default()) {
-                    run["state"] = json!("canceled");
+                    run["state"] = json!("interrupted");
+                    run["reason"] = json!("cancellation");
                     run["terminated_at"] = json!(now);
                 }
                 Ok(reply(200, run.clone()))

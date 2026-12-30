@@ -5,9 +5,13 @@
 /// The bootstrap, shipped base64 encoded in [`SCRIPT_KEY`] of the run's environment.
 pub const BOOTSTRAP: &str = include_str!("lane-bootstrap.sh");
 
-/// The run's command. Scaleway splits a job command at spaces and ignores quotes, so the
-/// command holds none; the shell turns `${IFS}` back into spaces.
-pub const COMMAND: &str = "/bin/sh -c eval${IFS}\"$(echo${IFS}$CIBURST_LANE|base64${IFS}-d)\"";
+/// The run's startup command: `/bin/sh -c` with a script that decodes [`SCRIPT_KEY`] and
+/// evaluates it. Scaleway passes each element as one argument (D83).
+pub const STARTUP_COMMAND: [&str; 3] = [
+    "/bin/sh",
+    "-c",
+    "eval \"$(echo \"$CIBURST_LANE\" | base64 -d)\"",
+];
 
 /// Environment key with the base64 encoded [`BOOTSTRAP`].
 pub const SCRIPT_KEY: &str = "CIBURST_LANE";
@@ -23,11 +27,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_has_no_space_inside_its_shell_argument() {
-        let parts: Vec<&str> = COMMAND.split(' ').collect();
-        assert_eq!(parts.len(), 3, "{COMMAND}");
-        assert_eq!(&parts[..2], ["/bin/sh", "-c"]);
-        assert!(parts[2].contains(SCRIPT_KEY));
+    fn the_startup_command_evaluates_the_decoded_script() {
+        assert_eq!(&STARTUP_COMMAND[..2], ["/bin/sh", "-c"]);
+        assert!(STARTUP_COMMAND[2].contains(&format!("\"${SCRIPT_KEY}\"")));
+        assert!(STARTUP_COMMAND[2].contains("base64 -d"));
     }
 
     #[test]
